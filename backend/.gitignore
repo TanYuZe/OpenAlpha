@@ -1,0 +1,23 @@
+# Maven
+target/
+*.class
+*.jar
+*.war
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.eclipse/
+
+# Spring Boot
+*.log
+logs/
+
+# Secrets (never commit these)
+application-prod.properties
+application-secrets.properties
+
+# OS
+.DS_Store
+Thumbs.db

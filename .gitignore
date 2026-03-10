@@ -1,0 +1,8 @@
+# Root level — stale duplicate directories
+.claude/
+/target/
+/src/
+
+# OS
+.DS_Store
+Thumbs.db
