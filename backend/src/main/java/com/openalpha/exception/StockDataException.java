@@ -12,7 +12,8 @@ public class StockDataException extends OpenAlphaException {
         super(message, HttpStatus.SERVICE_UNAVAILABLE, cause);
     }
 
-    public StockDataException(String ticker, Throwable cause) {
-        super("Failed to fetch stock data for ticker: " + ticker + ". The data provider may be temporarily unavailable.", HttpStatus.SERVICE_UNAVAILABLE, cause);
+    public static StockDataException forTicker(String ticker, Throwable cause) {
+        return new StockDataException("Failed to fetch stock data for ticker: " + ticker
+                + ". The data provider may be temporarily unavailable.", cause);
     }
 }

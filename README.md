@@ -5,7 +5,7 @@ A production-grade Spring Boot 3.2.3 REST API providing real-time stock data, AI
 ---
 
 ## Prerequisites
-
+ 
 | Tool        | Version    |
 |-------------|------------|
 | Java        | 21+        |

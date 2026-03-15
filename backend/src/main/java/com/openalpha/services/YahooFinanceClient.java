@@ -15,13 +15,27 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class YahooFinanceClient {
 
     private static final String QUOTE_SUMMARY_MODULES =
-            "price,financialData,defaultKeyStatistics,incomeStatementHistory,cashflowStatementHistory";
+            "price,financialData,defaultKeyStatistics,summaryDetail,assetProfile,incomeStatementHistory,cashflowStatementHistory";
+
+    private static final String USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+    private static final Pattern CRUMB_PATTERN =
+            Pattern.compile("\"crumb\":\"([^\"]+)\"");
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
@@ -29,22 +43,89 @@ public class YahooFinanceClient {
     @Value("${app.yahoo.finance.base-url}")
     private String baseUrl;
 
-    /**
-     * Fetches the raw quoteSummary result node for a given ticker.
-     * Caching note: Annotate with @Cacheable("stockData") and configure
-     * a CacheManager with TTL (e.g. 15 min) if spring-boot-starter-cache is on the classpath.
-     */
+    private volatile String cachedCrumb;
+    private volatile String cachedCookie;
+
+    // -------------------------------------------------------------------------
+    // Crumb / cookie management
+    // -------------------------------------------------------------------------
+
+    private synchronized void refreshCrumb() {
+        try {
+            log.info("Refreshing Yahoo Finance session cookie and crumb...");
+
+            // Step 1: Load finance.yahoo.com to get session cookies AND the embedded crumb
+            HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.USER_AGENT, USER_AGENT);
+            headers.set(HttpHeaders.ACCEPT, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+            headers.set(HttpHeaders.ACCEPT_LANGUAGE, "en-US,en;q=0.9");
+
+            ResponseEntity<String> pageResp = restTemplate.exchange(
+                    "https://finance.yahoo.com",
+                    HttpMethod.GET, new HttpEntity<>(headers), String.class);
+
+            // Collect all cookies (A1, A3, A1S) into a single Cookie header value
+            List<String> setCookies = pageResp.getHeaders().get(HttpHeaders.SET_COOKIE);
+            List<String> cookieParts = new ArrayList<>();
+            if (setCookies != null) {
+                for (String c : setCookies) {
+                    String nameValue = c.split(";")[0]; // e.g. "A3=d=AQA..."
+                    cookieParts.add(nameValue);
+                }
+            }
+            if (cookieParts.isEmpty()) {
+                log.warn("Could not obtain cookies from finance.yahoo.com");
+                return;
+            }
+            cachedCookie = String.join("; ", cookieParts);
+
+            // Step 2: Extract the crumb from the page HTML (embedded as "crumb":"<value>")
+            String body = pageResp.getBody();
+            if (body != null) {
+                Matcher m = CRUMB_PATTERN.matcher(body);
+                if (m.find()) {
+                    // Yahoo escapes forward-slashes as \/ in JSON — unescape them
+                    cachedCrumb = m.group(1).replace("\\/", "/");
+                    log.info("Yahoo Finance crumb refreshed from page HTML: {}", cachedCrumb);
+                    return;
+                }
+            }
+
+            log.warn("Could not find crumb in finance.yahoo.com page HTML");
+
+        } catch (Exception e) {
+            log.error("Failed to refresh Yahoo Finance crumb: {}", e.getMessage());
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Public data fetch
+    // -------------------------------------------------------------------------
+
     public JsonNode fetchQuoteData(String ticker) {
+        if (cachedCrumb == null) {
+            refreshCrumb();
+        }
+        return doFetch(ticker, true);
+    }
+
+    private JsonNode doFetch(String ticker, boolean retryOnUnauthorized) {
+        String crumbParam = "";
+        if (cachedCrumb != null) {
+            crumbParam = "&crumb=" + URLEncoder.encode(cachedCrumb, StandardCharsets.UTF_8);
+        }
         String url = baseUrl + "/v10/finance/quoteSummary/" + ticker.toUpperCase()
-                + "?modules=" + QUOTE_SUMMARY_MODULES;
+                + "?modules=" + QUOTE_SUMMARY_MODULES + crumbParam;
 
         log.info("Fetching Yahoo Finance data for ticker: {}", ticker);
 
         try {
             HttpHeaders headers = new HttpHeaders();
-            headers.set(HttpHeaders.USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+            headers.set(HttpHeaders.USER_AGENT, USER_AGENT);
             headers.set(HttpHeaders.ACCEPT, "application/json");
+            if (cachedCookie != null) {
+                headers.set(HttpHeaders.COOKIE, cachedCookie);
+            }
             HttpEntity<Void> entity = new HttpEntity<>(headers);
 
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
@@ -74,16 +155,21 @@ public class YahooFinanceClient {
         } catch (StockDataException e) {
             throw e;
         } catch (HttpClientErrorException e) {
+            if (e.getStatusCode().value() == 401 && retryOnUnauthorized) {
+                log.warn("Received 401 for ticker {}; refreshing crumb and retrying once", ticker);
+                refreshCrumb();
+                return doFetch(ticker, false);
+            }
             log.error("HTTP client error fetching data for ticker {}: status={}, body={}",
                     ticker, e.getStatusCode(), e.getResponseBodyAsString());
-            throw new StockDataException(ticker, e);
+            throw StockDataException.forTicker(ticker, e);
         } catch (ResourceAccessException e) {
             log.error("Network error fetching data for ticker {}: {}", ticker, e.getMessage());
             throw new StockDataException("Network error while fetching data for ticker: " + ticker
                     + ". Please check your internet connection.", e);
         } catch (Exception e) {
             log.error("Unexpected error fetching data for ticker {}: {}", ticker, e.getMessage(), e);
-            throw new StockDataException(ticker, e);
+            throw StockDataException.forTicker(ticker, e);
         }
     }
 
@@ -112,15 +198,59 @@ public class YahooFinanceClient {
     }
 
     public Double getTrailingPE(JsonNode result) {
-        return getDoubleFromNode(result, "defaultKeyStatistics", "trailingPE", "raw");
+        Double v = getDoubleFromNode(result, "summaryDetail", "trailingPE", "raw");
+        if (v == null) v = getDoubleFromNode(result, "defaultKeyStatistics", "trailingPE", "raw");
+        return v;
     }
 
     public Double getForwardPE(JsonNode result) {
-        return getDoubleFromNode(result, "defaultKeyStatistics", "forwardPE", "raw");
+        Double v = getDoubleFromNode(result, "summaryDetail", "forwardPE", "raw");
+        if (v == null) v = getDoubleFromNode(result, "defaultKeyStatistics", "forwardPE", "raw");
+        return v;
+    }
+
+    public Double getTrailingEps(JsonNode result) {
+        return getDoubleFromNode(result, "defaultKeyStatistics", "trailingEps", "raw");
+    }
+
+    public Double getPegRatio(JsonNode result) {
+        return getDoubleFromNode(result, "defaultKeyStatistics", "pegRatio", "raw");
+    }
+
+    public Double getPriceToBook(JsonNode result) {
+        return getDoubleFromNode(result, "defaultKeyStatistics", "priceToBook", "raw");
+    }
+
+    public Double getBeta(JsonNode result) {
+        Double v = getDoubleFromNode(result, "summaryDetail", "beta", "raw");
+        if (v == null) v = getDoubleFromNode(result, "defaultKeyStatistics", "beta", "raw");
+        return v;
+    }
+
+    public Double getTargetMeanPrice(JsonNode result) {
+        return getDoubleFromNode(result, "financialData", "targetMeanPrice", "raw");
+    }
+
+    public Long getTotalRevenue(JsonNode result) {
+        return getLongFromNode(result, "financialData", "totalRevenue", "raw");
+    }
+
+    public Long getGrossProfit(JsonNode result) {
+        return getLongFromNode(result, "financialData", "grossProfits", "raw");
+    }
+
+    public Long getFullTimeEmployees(JsonNode result) {
+        return getLongFromNode(result, "assetProfile", "fullTimeEmployees");
+    }
+
+    public String getSector(JsonNode result) {
+        JsonNode node = result.path("assetProfile").path("sector");
+        if (node.isMissingNode() || node.isNull()) return null;
+        String s = node.asText(null);
+        return (s == null || s.isBlank()) ? null : s;
     }
 
     public Double getDividendYield(JsonNode result) {
-        // Try financialData first, then price module
         Double val = getDoubleFromNode(result, "financialData", "dividendYield", "raw");
         if (val == null) {
             val = getDoubleFromNode(result, "summaryDetail", "dividendYield", "raw");
@@ -149,8 +279,8 @@ public class YahooFinanceClient {
         return price.path("longName").asText(null);
     }
 
-    public Double getFreeCashFlow(JsonNode result) {
-        return getDoubleFromNode(result, "financialData", "freeCashflow", "raw");
+    public Long getFreeCashFlow(JsonNode result) {
+        return getLongFromNode(result, "financialData", "freeCashflow", "raw");
     }
 
     public Long getSharesOutstanding(JsonNode result) {
@@ -169,10 +299,6 @@ public class YahooFinanceClient {
     // Safe JSON navigation helpers
     // -------------------------------------------------------------------------
 
-    /**
-     * Safely navigates a nested JsonNode path and returns a Double value,
-     * or null if any node in the path is missing or not a number.
-     */
     public Double getDoubleFromNode(JsonNode node, String... path) {
         JsonNode current = node;
         for (String key : path) {
@@ -187,10 +313,6 @@ public class YahooFinanceClient {
         return current.asDouble();
     }
 
-    /**
-     * Safely navigates a nested JsonNode path and returns a Long value,
-     * or null if any node in the path is missing or not a number.
-     */
     public Long getLongFromNode(JsonNode node, String... path) {
         JsonNode current = node;
         for (String key : path) {

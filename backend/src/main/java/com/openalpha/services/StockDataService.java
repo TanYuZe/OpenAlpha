@@ -10,7 +10,9 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -19,36 +21,21 @@ public class StockDataService {
 
     private final YahooFinanceClient yahooFinanceClient;
 
-    /**
-     * Fetches comprehensive quote data for a single ticker and maps it to StockDataDto.
-     */
     public StockDataDto getStockData(String ticker) {
         log.info("Fetching stock data for ticker: {}", ticker);
         JsonNode result = yahooFinanceClient.fetchQuoteData(ticker);
         return buildStockDataDto(ticker.toUpperCase(), result);
     }
 
-    /**
-     * Fetches historical financial statements for a ticker.
-     */
     public FinancialDataDto getFinancialData(String ticker) {
         log.info("Fetching financial data for ticker: {}", ticker);
         JsonNode result = yahooFinanceClient.fetchQuoteData(ticker);
-
-        List<FinancialDataDto.YearlyFinancial> incomeStatement = buildIncomeStatement(result);
-        List<FinancialDataDto.YearlyFinancial> cashFlowStatement = buildCashFlowStatement(result);
-
-        return new FinancialDataDto(ticker.toUpperCase(), incomeStatement, cashFlowStatement);
+        return new FinancialDataDto(ticker.toUpperCase(), buildYearlyFinancials(result));
     }
 
-    /**
-     * Fetches stock data for multiple tickers in sequence.
-     * Partial failures are logged and skipped so one bad ticker does not fail the entire batch.
-     */
     public List<StockDataDto> getStockDataBatch(List<String> tickers) {
         log.info("Fetching batch stock data for {} tickers", tickers.size());
         List<StockDataDto> results = new ArrayList<>();
-
         for (String ticker : tickers) {
             try {
                 results.add(getStockData(ticker));
@@ -56,7 +43,6 @@ public class StockDataService {
                 log.warn("Failed to fetch data for ticker '{}' in batch request: {}", ticker, e.getMessage());
             }
         }
-
         return results;
     }
 
@@ -65,8 +51,8 @@ public class StockDataService {
     // -------------------------------------------------------------------------
 
     private StockDataDto buildStockDataDto(String ticker, JsonNode result) {
-        Double currentPrice = yahooFinanceClient.getCurrentPrice(result);
-        Double previousClose = yahooFinanceClient.getPreviousClose(result);
+        Double currentPrice   = yahooFinanceClient.getCurrentPrice(result);
+        Double previousClose  = yahooFinanceClient.getPreviousClose(result);
 
         Double priceChange = null;
         Double priceChangePercent = null;
@@ -85,73 +71,79 @@ public class StockDataService {
                 yahooFinanceClient.getMarketCap(result),
                 yahooFinanceClient.getTrailingPE(result),
                 yahooFinanceClient.getForwardPE(result),
+                yahooFinanceClient.getTrailingEps(result),
+                yahooFinanceClient.getPegRatio(result),
+                yahooFinanceClient.getPriceToBook(result),
+                yahooFinanceClient.getBeta(result),
                 yahooFinanceClient.getRevenueGrowth(result),
                 yahooFinanceClient.getProfitMargins(result),
                 yahooFinanceClient.getDividendYield(result),
+                yahooFinanceClient.getTargetMeanPrice(result),
                 yahooFinanceClient.getVolume(result),
                 yahooFinanceClient.getFiftyTwoWeekHigh(result),
-                yahooFinanceClient.getFiftyTwoWeekLow(result)
+                yahooFinanceClient.getFiftyTwoWeekLow(result),
+                yahooFinanceClient.getTotalRevenue(result),
+                yahooFinanceClient.getGrossProfit(result),
+                yahooFinanceClient.getFreeCashFlow(result),
+                yahooFinanceClient.getSector(result),
+                yahooFinanceClient.getFullTimeEmployees(result)
         );
     }
 
-    private List<FinancialDataDto.YearlyFinancial> buildIncomeStatement(JsonNode result) {
-        List<FinancialDataDto.YearlyFinancial> statements = new ArrayList<>();
-        JsonNode historyArray = yahooFinanceClient.getIncomeStatementHistory(result);
+    /**
+     * Merges income statement and cash flow history into a single list keyed by year.
+     */
+    private List<FinancialDataDto.YearlyFinancial> buildYearlyFinancials(JsonNode result) {
+        Map<Integer, long[]> byYear = new HashMap<>();
+        // indices: 0=totalRevenue, 1=grossProfit, 2=operatingIncome, 3=netIncome, 4=operatingCashFlow, 5=freeCashFlow
 
-        if (historyArray == null || historyArray.isMissingNode()) {
-            return statements;
+        JsonNode incomeArray = yahooFinanceClient.getIncomeStatementHistory(result);
+        if (incomeArray != null && !incomeArray.isMissingNode()) {
+            for (JsonNode entry : incomeArray) {
+                int year = extractYear(entry);
+                if (year == 0) continue;
+                long[] row = byYear.computeIfAbsent(year, k -> new long[6]);
+                Long v;
+                v = yahooFinanceClient.getLongFromNode(entry, "totalRevenue", "raw");       if (v != null) row[0] = v;
+                v = yahooFinanceClient.getLongFromNode(entry, "grossProfit", "raw");        if (v != null) row[1] = v;
+                v = yahooFinanceClient.getLongFromNode(entry, "ebit", "raw");               if (v != null) row[2] = v;
+                v = yahooFinanceClient.getLongFromNode(entry, "netIncome", "raw");          if (v != null) row[3] = v;
+            }
         }
 
-        for (JsonNode entry : historyArray) {
-            int year = extractYearFromEndDate(entry);
-            Long revenue = yahooFinanceClient.getLongFromNode(entry, "totalRevenue", "raw");
-            Long netIncome = yahooFinanceClient.getLongFromNode(entry, "netIncome", "raw");
-            Double eps = yahooFinanceClient.getDoubleFromNode(entry, "basicEPS", "raw");
-
-            statements.add(new FinancialDataDto.YearlyFinancial(
-                    year,
-                    revenue,
-                    netIncome,
-                    null,   // freeCashFlow not in income statement
-                    eps,
-                    null    // ROIC requires balance sheet data not available here
-            ));
-        }
-
-        return statements;
-    }
-
-    private List<FinancialDataDto.YearlyFinancial> buildCashFlowStatement(JsonNode result) {
-        List<FinancialDataDto.YearlyFinancial> statements = new ArrayList<>();
         JsonNode cashflowArray = yahooFinanceClient.getCashflowStatements(result);
-
-        if (cashflowArray == null || cashflowArray.isMissingNode()) {
-            return statements;
+        if (cashflowArray != null && !cashflowArray.isMissingNode()) {
+            for (JsonNode entry : cashflowArray) {
+                int year = extractYear(entry);
+                if (year == 0) continue;
+                long[] row = byYear.computeIfAbsent(year, k -> new long[6]);
+                Long v;
+                v = yahooFinanceClient.getLongFromNode(entry, "totalCashFromOperatingActivities", "raw"); if (v != null) row[4] = v;
+                v = yahooFinanceClient.getLongFromNode(entry, "freeCashFlow", "raw");                      if (v != null) row[5] = v;
+            }
         }
 
-        for (JsonNode entry : cashflowArray) {
-            int year = extractYearFromEndDate(entry);
-            Long freeCashFlow = yahooFinanceClient.getLongFromNode(entry, "freeCashFlow", "raw");
-
-            statements.add(new FinancialDataDto.YearlyFinancial(
-                    year,
-                    null,
-                    null,
-                    freeCashFlow,
-                    null,
-                    null
-            ));
-        }
-
-        return statements;
+        return byYear.entrySet().stream()
+                .sorted(Map.Entry.<Integer, long[]>comparingByKey().reversed())
+                .map(e -> {
+                    long[] r = e.getValue();
+                    return new FinancialDataDto.YearlyFinancial(
+                            e.getKey(),
+                            r[0] != 0 ? r[0] : null,
+                            r[1] != 0 ? r[1] : null,
+                            r[2] != 0 ? r[2] : null,
+                            r[3] != 0 ? r[3] : null,
+                            r[4] != 0 ? r[4] : null,
+                            r[5] != 0 ? r[5] : null
+                    );
+                })
+                .collect(java.util.stream.Collectors.toList());
     }
 
-    private int extractYearFromEndDate(JsonNode entry) {
-        Long endDateEpoch = yahooFinanceClient.getLongFromNode(entry, "endDate", "raw");
-        if (endDateEpoch != null) {
-            return Instant.ofEpochSecond(endDateEpoch)
-                    .atZone(ZoneId.of("UTC"))
-                    .getYear();
+    private int extractYear(JsonNode entry) {
+        Long epoch = yahooFinanceClient.getLongFromNode(entry, "endDate", "raw");
+        if (epoch != null) {
+            return Instant.ofEpochSecond(epoch).atZone(ZoneId.of("UTC")).getYear();
         }
         return 0;
     }

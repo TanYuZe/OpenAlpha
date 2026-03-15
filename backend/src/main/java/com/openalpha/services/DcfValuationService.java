@@ -107,7 +107,8 @@ public class DcfValuationService {
             return request.freeCashFlowOverride();
         }
 
-        Double fcf = yahooFinanceClient.getFreeCashFlow(result);
+        Long fcfLong = yahooFinanceClient.getFreeCashFlow(result);
+        Double fcf = fcfLong != null ? fcfLong.doubleValue() : null;
         if (fcf == null) {
             // Attempt to derive from cash flow statement history (most recent year)
             JsonNode cashflowStatements = yahooFinanceClient.getCashflowStatements(result);

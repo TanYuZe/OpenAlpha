@@ -10,11 +10,21 @@ public record StockDataDto(
         Long marketCap,
         Double peRatio,
         Double forwardPE,
+        Double eps,
+        Double pegRatio,
+        Double priceToBook,
+        Double beta,
         Double revenueGrowth,
         Double profitMargin,
         Double dividendYield,
+        Double targetMeanPrice,
         Long volume,
         Double fiftyTwoWeekHigh,
-        Double fiftyTwoWeekLow
+        Double fiftyTwoWeekLow,
+        Long revenue,
+        Long grossProfit,
+        Long freeCashFlow,
+        String sector,
+        Long fullTimeEmployees
 ) {
 }
