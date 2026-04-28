@@ -15,6 +15,8 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
+import com.openalpha.dto.NewsItemDto;
+
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -293,6 +295,71 @@ public class YahooFinanceClient {
 
     public JsonNode getCashflowStatements(JsonNode result) {
         return result.path("cashflowStatementHistory").path("cashflowStatements");
+    }
+
+    // -------------------------------------------------------------------------
+    // News data fetch
+    // -------------------------------------------------------------------------
+
+    public List<NewsItemDto> fetchNews(String ticker) {
+        if (cachedCrumb == null) {
+            refreshCrumb();
+        }
+        String url = "https://query1.finance.yahoo.com/v1/finance/search?q="
+                + URLEncoder.encode(ticker.toUpperCase(), StandardCharsets.UTF_8)
+                + "&newsCount=50&quotesCount=0&enableFuzzyQuery=false";
+
+        log.info("Fetching news for ticker: {}", ticker);
+
+        try {
+            HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.USER_AGENT, USER_AGENT);
+            headers.set(HttpHeaders.ACCEPT, "application/json");
+            if (cachedCookie != null) {
+                headers.set(HttpHeaders.COOKIE, cachedCookie);
+            }
+            HttpEntity<Void> entity = new HttpEntity<>(headers);
+
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+
+            if (response.getBody() == null) {
+                return List.of();
+            }
+
+            JsonNode root = objectMapper.readTree(response.getBody());
+            JsonNode newsArray = root.path("news");
+
+            List<NewsItemDto> items = new ArrayList<>();
+            if (!newsArray.isMissingNode() && newsArray.isArray()) {
+                for (JsonNode n : newsArray) {
+                    String uuid      = n.path("uuid").asText(null);
+                    String title     = n.path("title").asText(null);
+                    String publisher = n.path("publisher").asText(null);
+                    String link      = n.path("link").asText(null);
+                    Long   pubTime   = n.path("providerPublishTime").isNumber()
+                                        ? n.path("providerPublishTime").asLong() : null;
+
+                    // Pull first thumbnail URL if available
+                    String thumbnail = null;
+                    JsonNode resolutions = n.path("thumbnail").path("resolutions");
+                    if (resolutions.isArray() && resolutions.size() > 0) {
+                        thumbnail = resolutions.get(0).path("url").asText(null);
+                    }
+
+                    if (title != null && link != null) {
+                        items.add(new NewsItemDto(uuid, title, publisher, link, pubTime, thumbnail));
+                    }
+                }
+            }
+            return items;
+
+        } catch (HttpClientErrorException e) {
+            log.warn("HTTP error fetching news for ticker {}: {}", ticker, e.getStatusCode());
+            return List.of();
+        } catch (Exception e) {
+            log.error("Error fetching news for ticker {}: {}", ticker, e.getMessage());
+            return List.of();
+        }
     }
 
     // -------------------------------------------------------------------------

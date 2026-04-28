@@ -95,4 +95,21 @@ export interface AuthResponse {
   subscriptionTier: string;
 }
 
+export interface NewsItem {
+  uuid?: string;
+  title: string;
+  publisher?: string;
+  link: string;
+  publishedAt?: number;
+  thumbnail?: string;
+}
+
+export interface NewsPage {
+  content: NewsItem[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
 export type ToastType = 'info' | 'success' | 'error' | 'warning';

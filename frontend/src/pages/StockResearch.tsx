@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { stocksApi } from '../api';
 import { fmt, pctClass } from '../utils/format';
 import Spinner from '../components/ui/Spinner';
-import type { StockData, FinancialsData, YearlyFinancial } from '../types';
+import type { StockData, FinancialsData, YearlyFinancial, NewsItem, NewsPage } from '../types';
 
 const RECENT_KEY = 'oa_recent';
 function addRecent(ticker: string): void {
@@ -84,11 +84,111 @@ export default function StockResearch() {
           <StockHeader data={data} />
           <MetricsGrid data={data} />
           {financials && <FinancialsTable fin={financials} />}
+          <StockNews ticker={data.ticker} />
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 8 }}>
             <button className="btn btn-ghost" onClick={() => navigate('/compare')}>Compare with others</button>
             <button className="btn btn-ghost" onClick={() => navigate(`/analysis?ticker=${data.ticker}`)}>⚡ AI Analysis</button>
             <button className="btn btn-ghost" onClick={() => navigate('/valuation')}>⚖ DCF Valuation</button>
           </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+const NEWS_PAGE_SIZE = 5;
+
+function StockNews({ ticker }: { ticker: string }) {
+  const [newsPage, setNewsPage] = useState<NewsPage | null>(null);
+  const [page, setPage] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setPage(0);
+  }, [ticker]);
+
+  useEffect(() => {
+    setLoading(true);
+    setError('');
+    stocksApi.news(ticker, page, NEWS_PAGE_SIZE)
+      .then(setNewsPage)
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, [ticker, page]);
+
+  const formatDate = (epoch?: number) => {
+    if (!epoch) return '';
+    return new Date(epoch * 1000).toLocaleDateString('en-US', {
+      month: 'short', day: 'numeric', year: 'numeric',
+    });
+  };
+
+  return (
+    <div className="card" style={{ marginTop: 20 }}>
+      <div className="card-title" style={{ marginBottom: 12 }}>Latest News</div>
+
+      {loading && <Spinner />}
+      {error && <div style={{ color: 'var(--red)', fontSize: 14 }}>{error}</div>}
+
+      {!loading && newsPage && newsPage.content.length === 0 && (
+        <div style={{ color: 'var(--text-2)', fontSize: 14 }}>No news available for {ticker}.</div>
+      )}
+
+      {!loading && newsPage && newsPage.content.length > 0 && (
+        <>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {newsPage.content.map((item: NewsItem, i: number) => (
+              <a
+                key={item.uuid ?? i}
+                href={item.link}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ display: 'flex', gap: 12, textDecoration: 'none', color: 'inherit', borderBottom: '1px solid var(--border)', paddingBottom: 12 }}
+              >
+                {item.thumbnail && (
+                  <img
+                    src={item.thumbnail}
+                    alt=""
+                    style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 6, flexShrink: 0 }}
+                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+                  />
+                )}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 600, fontSize: 14, lineHeight: 1.4, marginBottom: 4, color: 'var(--text-1)' }}>
+                    {item.title}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-2)' }}>
+                    {item.publisher && <span>{item.publisher}</span>}
+                    {item.publisher && item.publishedAt && <span style={{ margin: '0 6px' }}>·</span>}
+                    {item.publishedAt && <span>{formatDate(item.publishedAt)}</span>}
+                  </div>
+                </div>
+              </a>
+            ))}
+          </div>
+
+          {newsPage.totalPages > 1 && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 16 }}>
+              <button
+                className="btn btn-ghost"
+                onClick={() => setPage(p => Math.max(0, p - 1))}
+                disabled={page === 0}
+              >
+                ← Prev
+              </button>
+              <span style={{ fontSize: 13, color: 'var(--text-2)' }}>
+                Page {page + 1} of {newsPage.totalPages}
+              </span>
+              <button
+                className="btn btn-ghost"
+                onClick={() => setPage(p => Math.min(newsPage.totalPages - 1, p + 1))}
+                disabled={page >= newsPage.totalPages - 1}
+              >
+                Next →
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>

@@ -1,4 +1,4 @@
-import type { AuthResponse, Portfolio, StockData, FinancialsData, AnalysisData, DcfResult } from '../types';
+import type { AuthResponse, Portfolio, StockData, FinancialsData, AnalysisData, DcfResult, NewsPage } from '../types';
 
 // ── Custom error ────────────────────────────────────────────────
 export class ApiError extends Error {
@@ -61,6 +61,8 @@ export const authApi = {
 export const stocksApi = {
   quote:      (ticker: string) => get<StockData>(`/stocks/${ticker.toUpperCase()}`),
   financials: (ticker: string) => get<FinancialsData>(`/stocks/${ticker.toUpperCase()}/financials`),
+  news:       (ticker: string, page = 0, size = 10) =>
+    get<NewsPage>(`/stocks/${ticker.toUpperCase()}/news?page=${page}&size=${size}`),
 };
 
 // ── Compare ─────────────────────────────────────────────────────

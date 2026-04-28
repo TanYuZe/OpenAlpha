@@ -1,6 +1,7 @@
 package com.openalpha.controllers;
 
 import com.openalpha.dto.FinancialDataDto;
+import com.openalpha.dto.NewsPageDto;
 import com.openalpha.dto.StockDataDto;
 import com.openalpha.services.StockDataService;
 import lombok.RequiredArgsConstructor;
@@ -9,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -43,5 +45,15 @@ public class StockController {
         log.info("GET /stocks/{}/financials", ticker);
         FinancialDataDto data = stockDataService.getFinancialData(ticker);
         return ResponseEntity.ok(data);
+    }
+
+    @GetMapping("/{ticker}/news")
+    public ResponseEntity<NewsPageDto> getNews(
+            @PathVariable String ticker,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        log.info("GET /stocks/{}/news page={} size={}", ticker, page, size);
+        NewsPageDto result = stockDataService.getNews(ticker, page, size);
+        return ResponseEntity.ok(result);
     }
 }

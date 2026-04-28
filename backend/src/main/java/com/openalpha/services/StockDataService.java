@@ -2,6 +2,8 @@ package com.openalpha.services;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.openalpha.dto.FinancialDataDto;
+import com.openalpha.dto.NewsItemDto;
+import com.openalpha.dto.NewsPageDto;
 import com.openalpha.dto.StockDataDto;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +33,17 @@ public class StockDataService {
         log.info("Fetching financial data for ticker: {}", ticker);
         JsonNode result = yahooFinanceClient.fetchQuoteData(ticker);
         return new FinancialDataDto(ticker.toUpperCase(), buildYearlyFinancials(result));
+    }
+
+    public NewsPageDto getNews(String ticker, int page, int size) {
+        log.info("Fetching news for ticker: {}, page={}, size={}", ticker, page, size);
+        List<NewsItemDto> all = yahooFinanceClient.fetchNews(ticker);
+        int total = all.size();
+        int totalPages = size > 0 ? (int) Math.ceil((double) total / size) : 0;
+        int from = Math.min(page * size, total);
+        int to   = Math.min(from + size, total);
+        List<NewsItemDto> pageContent = all.subList(from, to);
+        return new NewsPageDto(pageContent, page, size, total, totalPages);
     }
 
     public List<StockDataDto> getStockDataBatch(List<String> tickers) {

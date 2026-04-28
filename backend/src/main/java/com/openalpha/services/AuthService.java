@@ -1,5 +1,7 @@
 package com.openalpha.services;
 
+import org.springframework.beans.factory.annotation.Autowired;
+
 import com.openalpha.dto.AuthResponse;
 import com.openalpha.dto.LoginRequest;
 import com.openalpha.dto.RegisterRequest;
@@ -9,8 +11,10 @@ import com.openalpha.models.SubscriptionTier;
 import com.openalpha.models.User;
 import com.openalpha.repositories.UserRepository;
 import com.openalpha.security.JwtTokenProvider;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
